@@ -53,5 +53,24 @@ Finally, when a task is marked completed, and when it is reviewed and accepted i
 to track each task, we need to record the `source` in the task object along with its `task_id` and it could be NULL too -- primarily for backward compatibility -- meaning, it doesn't need to be a required object, but the interface is supposed to prefill it.
 
 
+## P2
+
+What we are trying to achieve. A user says "the agent gave a wrong answer at 3:10 pm yesterday." You have
+to find out why.
+
+## Solution
+We need to keep a track of `user_id`,`session_id`, `time` across the different tool calls and model responses in the telemetry
+ 
+The case requires the platform to build minimum information that can recreate the failed scenario to make sure to not store any user-critical information while preserving the minimum data footprint for telemetry. 
+
+For tool calls output; we should store the tool version, model version, prompt version and output of model and tool for a short time. 
+
+Telemetry should contain a function to stich the session_ids with the model response, human response and initial context to get a complete chat history which can help trace the point of failure.
+
+Finally using a partition key of session_id x user_id, we can create a complete rerun of the model and tool run and it is also easy to delete data. ABCA implements something similar to this in `progress_writer.py` where it stores the `task_id` + `time sortable event_id` [used AI to find] 
+
+The middleware directory contain telemetry middleware in the agentic platform and so does telemetry.py inside the ABCA directory.
+`trace` downloads the entire run log and replay fetches the bundle of events, trace links and linking ids, but doesn't re-run anything.
+The repositories support OpenTelemetry which broadcasts every response. 
 
 

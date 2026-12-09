@@ -39,6 +39,8 @@ During the first understand part, I needed some help understanding the routers, 
 
 I also got to learn about  the usecases behind`memory_gateway` and `tool_gateway`. Especially with the E6 task.  Now, I have a better understanding of the tool call, I would change some architectural choices that I have made in U3. I would also add a few more loggers and a few more components in the `code repository` part as I believe I left it a bit underdeveloped.
 
+Almost everything except for the code regarding the E tasks are my own. I took help of AI to glance over the code base and helped me get an overview of each directory, but I also verified everything each directory holds, and walked through a function call from cli to server output and logging to validate and be sure and familiar with the codebase.
+
 Lastly, I would like to thank you all for the opportunity for letting me in this assignment. I also apologise for the delay in submission, I have been under the weather since past couple of days and recovering. Anyways, I hope to have a very fruitful discussion over the final interview call.  And working on the assignment has made me excited for the opportunity even more.
 
 
