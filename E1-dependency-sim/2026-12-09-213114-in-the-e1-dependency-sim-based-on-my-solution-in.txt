@@ -1,0 +1,1269 @@
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/…/physarum-assignments-and-codes/E1-dependency-sim
+
+
+❯ In the E1-dependency-sim, based on my solution in the e-task-update.md, make  
+  necessary changes                                                             
+
+  Read 3 files, ran 3 shell commands (ctrl+o to expand)
+
+⏺ Your solution changes the sim in five ways, and I'm writing the new modules
+  first. · summary
+
+⏺ Bash(cd /Users/ashu/projects/physarym-assignment/physarum-assignments-and-code
+      s/E1-dependency-sim && python3 - <<'EOF'
+      import re…)
+  ⎿  ok
+  ⎿  Updated store.py +69 -39
+      1  """Shared state for the simulation.
+      2 
+      3  Stands in for what both halves of ABCA share: the DynamoDB TaskT
+         able and
+      4 -TaskEventsTable, plus GitHub (branches and PRs). It is one SQLit
+        -e file, so the                                                  
+      5 -agent runtime can run in the harness process or as its own uvico
+        -rn process.                                                     
+      4 +TaskEventsTable, an S3 bucket (for the dependency graph), and Gi
+        +tHub (branches                                                  
+      5 +and PRs). It is one SQLite file, so the agent runtime can run in
+        + the harness                                                    
+      6 +process or as its own uvicorn process.                          
+      7  """
+      8 
+      9  from __future__ import annotations
+     ...
+      21  )
+      22 
+      23  TERMINAL = ("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT")
+      24 +DOOMED = ("FAILED", "CANCELLED", "TIMED_OUT")                  
+      25 
+      26  # task_id -> display name, for log lines only (filled by create
+          _task_core).
+      27  LABELS: dict[str, str] = {}
+     ...
+      37    branch_name      TEXT NOT NULL,
+      38    base_branch      TEXT,
+      39    merge_branches   TEXT NOT NULL DEFAULT '[]',
+      38 -  depends_on       TEXT NOT NULL DEFAULT '[]',        -- fixed 
+         -at creation                                                    
+      39 -  start_when       TEXT NOT NULL DEFAULT 'completed', -- 'compl
+         -eted' | 'merged'                                               
+      40 +  plan             TEXT,                              -- the or
+         +chestrator's plan (JSON)                                       
+      41 +  depends_on       TEXT NOT NULL DEFAULT '[]',        -- set on
+         +ce, never changed after planning                               
+      42    depends_on_source TEXT,                             -- 'expli
+          cit' | 'inferred'
+      41 -  dependency_reason TEXT,                             -- the pl
+         -anner's reason, for audit                                      
+      43 +  dependency_reason TEXT,                             -- which 
+         +plan keys matched, for audit                                   
+      44    idempotency_key  TEXT UNIQUE,
+      45    build_passed     INTEGER,
+      46 +  tests_passed     INTEGER,                                    
+      47    pr_url           TEXT,
+      48    pr_base          TEXT,
+      49    pr_state         TEXT,                              -- open |
+           merged | closed
+     ...
+      52    created_at       TEXT NOT NULL,
+      53    updated_at       TEXT NOT NULL
+      54  );
+      52 --- Reverse index "who waits on X" (a GSI or an edge table in Dy
+         -namoDB).                                                       
+      53 -CREATE TABLE IF NOT EXISTS task_deps (                         
+      54 -  task_id            TEXT NOT NULL,                            
+     … +136 lines (ctrl+o to expand)
+
+⏺ Write(dependency_graph.py)
+  ⎿  Wrote 134 lines to dependency_graph.py
+       1 """The task dependency graph, kept in object storage.
+       2 
+       3 One object per user and repo (a task may only depend on the same
+          user's tasks
+       4 on the same repo, so the graphs never touch):
+       5 
+       6     dep-graphs/<user>/<repo>.json  ->  {"<task_id>": ["<task_id 
+         it depends on>", ...], ...}
+       7 
+       8 The hashmap holds the forward edges (task -> what it waits for).
+     … +127 lines (~5 KB) (ctrl+o to expand)
+
+⏺ Write(task_planner.py)
+  ⎿  Wrote 157 lines to task_planner.py
+      1 """The orchestrator's planning step: turn a submitted task into a
+         detailed plan.
+      2 
+      3 Runs first in orchestrate_task, while the task is PLANNING. The p
+        lan is:
+      4 
+      5     {"summary":  "<one sentence>",
+      6      "steps":    ["..."],
+      7      "files":    ["paths the task will create or edit"],
+      8      "provides": ["objects or features it adds, as kind:name"],
+     … +149 lines (ctrl+o to expand)
+
+⏺ Write(dependency_rules.py)
+  ⎿  Wrote 65 lines to dependency_rules.py
+       1 """Rule-based ``depends_on``, computed from plans. No model pick
+         s a dependency.
+       2 
+       3 Once the orchestrator has planned a new task T, this module comp
+         ares T's plan
+       4 with the plans of the same user's older in-flight tasks on the s
+         ame repo:
+       5 
+       6   owned(P)  what is specific to in-flight task P: the objects or
+          features it
+     … +59 lines (ctrl+o to expand)
+
+⏺ Now the control plane: planning in the orchestrator, graph-driven reconcile,
+  no start_when.
+
+⏺ Write(control_plane.py)
+  ⎿  Added 143 lines, removed 99 lines
+       1  """Simulated ABCA control plane, with task dependencies (E1).
+       2 
+       3    create_task_core     ~ cdk/src/handlers/shared/create-task-co
+          re.ts, plus ``depends_on``
+       4 -  orchestrate_task     ~ cdk/src/handlers/orchestrate-task.ts  
+       5 -  try_release /        ~ the orchestration reconciler and the s
+         -tranded sweep                                                  
+       6 -  reconcile_dependents   (orchestration-release.ts, orchestrati
+         -on-reconcile.ts),                                              
+       4 +  orchestrate_task     ~ cdk/src/handlers/orchestrate-task.ts, 
+         +plus a planning step                                           
+       5 +                         that fills ``depends_on`` (task_planne
+         +r + dependency_rules)                                          
+       6 +  reconcile_dependents ~ the orchestration reconciler and the s
+         +tranded sweep                                                  
+       7 +  try_release            (orchestration-release.ts, orchestrati
+         +on-reconcile.ts),                                              
+       8    sweep_blocked          generalised from Linear/Jira sub-issue
+          s to any task
+       9    select_base_branch   ~ cdk/src/handlers/shared/orchestration-
+          base-branch.ts
+      10 
+      10 -Lambda async invokes become threads; DynamoDB conditional write
+         -s become                                                       
+      11 -``store.transition``.                                          
+      11 +Lambda async invokes become threads, DynamoDB conditional write
+         +s become                                                       
+      12 +``store.transition``, and the dependency graph is one object pe
+         +r user and repo                                                
+      13 +in (fake) S3 (dependency_graph).                               
+      14  """
+      15 
+      16  from __future__ import annotations
+     ...
+      26 
+      27  import httpx
+      28 
+      27 -import dependency_planner                                      
+      29 +import dependency_graph                                        
+      30 +import dependency_rules                                        
+      31  import store
+      32 +import task_planner                                            
+      33 
+      34  AGENT_URL = os.environ.get("AGENT_URL", "http://127.0.0.1:8765"
+          )
+      35  POLL_S = float(os.environ.get("SIM_POLL", "0.1"))
+      36  TASK_TIMEOUT_S = float(os.environ.get("SIM_TASK_TIMEOUT", "60")
+          )
+      37 +PLAN_WAIT_S = float(os.environ.get("SIM_PLAN_WAIT", "30"))     
+      38  MAX_DEPENDENCIES = 10
+      34 -START_WHEN = ("completed", "merged")                           
+      39 +MAX_CANDIDATES = 50                                            
+      40 
+      41  # Harness switch: False simulates the TaskTable stream event fo
+          r a finished task
+      42  # being lost, so the harness can fire the reconcilers itself (t
+          he race demo).
+     ...
+       65      desc = (body.get("task_description") or "").strip()
+       66      if not repo or not desc:
+       67          return _error(400, "VALIDATION_ERROR", "repo and task_
+           description are required.")
+       63 -    # depends_on omitted -> the planner infers it; [] -> expli
+          -citly none.                                                   
+       68 +    # depends_on omitted -> filled in by the orchestrator afte
+          +r planning; [] -> explicitly none.                            
+       69      explicit = body.get("depends_on")
+       70 +    if explicit is not None and not isinstance(explicit, list)
+          +:                                                             
+       71 +        return _error(400, "VALIDATION_ERROR", "depends_on mus
+          +t be a list of task ids.")                                    
+       72      depends_on = list(dict.fromkeys(explicit or []))  # de-dup
+           , keep order
+       66 -    start_when = body.get("start_when", "completed")          
+       67 -    if start_when not in START_WHEN:                          
+       68 -        return _error(400, "VALIDATION_ERROR", f"start_when mu
+          -st be one of {START_WHEN}.")                                  
+       73      if len(depends_on) > MAX_DEPENDENCIES:
+       74          return _error(400, "VALIDATION_ERROR", f"At most {MAX_
+           DEPENDENCIES} dependencies.")
+       75 
+       72 -    # 2. Idempotency, before any other work: a replay returns 
+          -the original task                                             
+       73 -    #    (and does not run the planner again).                
+       76 +    # 2. Idempotency, before any other work: a replay returns 
+          +the original task.                                            
+       77      if idempotency_key:
+       78          existing = store.get_task_by_idempotency_key(idempoten
+           cy_key)
+       79          if existing:
+       80              return _replay(existing, user_id)
+       81 
+       79 -    # 2b. (new) Infer depends_on with the small planner model.
+          - Fail closed: a                                               
+       80 -    #     task that silently started without its predecessor w
+          -ould open a                                                   
+       81 -    #     broken PR, so an unavailable planner rejects the sub
+          -mit instead.                                                  
+       82 -    source, reason = "explicit", None                         
+       83 -    if explicit is None:                                      
+       84 -        try:                                                  
+       85 -            inference = dependency_planner.infer(user_id, repo
+          -, desc, MAX_DEPENDENCIES)                                     
+       86 -        except Exception as exc:  # noqa: BLE001 -- any planne
+          -r failure is a 503                                            
+       87 -            return _error(                                    
+       88 -                503, "DEPENDENCY_INFERENCE_UNAVAILABLE",      
+       89 -                f"Could not infer dependencies ({exc}). Retry,
+          - or pass depends_on ([] for none).",                          
+       90 -            )                                                 
+       91 -        depends_on, source, reason = inference.depends_on, "in
+          -ferred", inference.reason                                     
+       92 -                                                              
+       93 -    # 2c. (new) Dependency admission, for explicit and inferre
+          -d lists alike.                                                
+       94 -    if err := _validate_dependencies(depends_on, user_id, repo
+          -, start_when):                                                
+       82 +    # 2b. (new) An explicit depends_on is checked now, so the 
+          +caller gets the 400/409.                                      
+       83 +    if explicit is not None and (err := _validate_dependencies
+          +(depends_on, user_id, repo)):                                 
+       84          return err
+       85 
+       86      # 3. Guardrail screening, budgets and attachments are not 
+           simulated.
+       87 
+       99 -    # 4-5. Build the record. A task with dependencies is BLOCK
+          -ED: pre-active                                                
+      100 -    #      like QUEUED, so it holds no concurrency slot while 
+          -it waits.                                                     
+       88 +    # 4-5. Build the record. (new) Every task starts PLANNING:
+          + the orchestrator                                             
+       89 +    #      plans it, settles depends_on, and only then blocks 
+          +or starts it.                                                 
+       90      task_id = f"t_{uuid.uuid4().hex[:8]}"
+       91      ts = store.now()
+       92      slug = re.sub(r"[^a-z0-9]+", "-", desc.lower()).strip("-")
+           [:30]
+     ...
+       95          "user_id": user_id,
+       96          "repo": repo,
+       97          "title": body.get("title"),
+      109 -        "status": "BLOCKED" if depends_on else "SUBMITTED",   
+       98 +        "status": "PLANNING",                                 
+       99          "task_description": desc,
+      100          "branch_name": f"bgagent/{task_id}/{slug}",
+      112 -        "base_branch": None if depends_on else "main",        
+      101          "depends_on": depends_on,
+      114 -        "start_when": start_when,                             
+      115 -        "depends_on_source": source,                          
+      116 -        "dependency_reason": reason,                          
+      102 +        "depends_on_source": "explicit" if explicit is not Non
+          +e else None,                                                  
+      103          "idempotency_key": idempotency_key,
+      104          "created_at": ts,
+      105          "updated_at": ts,
+      106      }
+      107      store.LABELS[task_id] = body.get("title") or task_id
+      108 
+      123 -    # 6. Write the record and its edges together.             
+      109 +    # 6. Write the record.                                    
+      110      try:
+      111          store.insert_task(record)
+      112      except sqlite3.IntegrityError:
+     ...
+      118 
+      119      # 7. task_created event
+      120      store.emit(task_id, "task_created", f"depends_on={[store.l
+           abel(d) for d in depends_on]}" if depends_on else "")
+      135 -    if source == "inferred":                                  
+      136 -        store.emit(task_id, "dependencies_inferred", f"{[store
+          -.label(d) for d in depends_on]}: {reason}")                   
+      121 
+      138 -    # 8. Start it. A dependent is checked once more AFTER its 
+          -write: a                                                      
+      139 -    #    predecessor that finished between step 2c and step 6 
+          -ran its                                                       
+      140 -    #    reconcile pass before this row existed, and would nev
+          -er come back.                                                 
+      141 -    if depends_on:                                            
+      142 -        try_release(task_id)                                  
+      143 -    else:                                                     
+      144 -        invoke_orchestrator(task_id)                          
+      122 +    # 8. Hand it to the orchestrator, which plans it first.   
+      123 +    invoke_orchestrator(task_id)                              
+      124 
+      125      # 9. Return the created task
+      126      return Response(201, store.must_get_task(task_id))
+     ...
+      132      return Response(200, existing)
+      133 
+      134 
+      156 -def _validate_dependencies(depends_on: list[str], user_id: str
+          -, repo: str, start_when: str) -> Response | None:             
+      157 -    """Fail-closed admission of ``depends_on``.               
+      135 +def _validate_dependencies(depends_on: list[str], user_id: str
+          +, repo: str) -> Response | None:                              
+      136 +    """Fail-closed admission of an explicit ``depends_on``.   
+      137 
+      159 -    No cycle check is needed: ``depends_on`` is fixed at creat
+          -ion and may only                                              
+      160 -    name tasks that already exist, so every edge points at an 
+          -older task and                                                
+      161 -    no loop can form. Allowing edits later would need the Kahn
+          - check of                                                     
+      162 -    orchestration-dag.ts on every edit.                       
+      138 +    No cycle check is needed here: ``depends_on`` may only nam
+          +e tasks that                                                  
+      139 +    already exist, so every edge points at an older task and n
+          +o loop can                                                    
+      140 +    form. The graph's topological sort refuses one anyway.    
+      141      """
+      142      for dep_id in depends_on:
+      143          dep = store.get_task(dep_id)
+     ...
+      149                  400, "DEPENDENCY_REPO_MISMATCH",
+      150                  f"Task {dep_id} is on {dep['repo']}; a depende
+           nt starts from its branch, so it must be the same repo.",
+      151              )
+      174 -        state, reason = _dep_outcome(dep, start_when)         
+      152 +        state, reason = _dep_outcome(dep)                     
+      153          if state == "failed":
+      154              return _error(409, "DEPENDENCY_FAILED", f"Task {de
+           p_id} can never satisfy this dependency: {reason}.")
+      155      return None
+      156 
+      157 
+      158 +# ── Planning: the orchestrator's first step ─────────────────
+          +─────────────                                                 
+      159 +                                                              
+      160 +                                                              
+      161 +def plan_task(task: dict[str, Any]) -> bool:                  
+      162 +    """Plan a PLANNING task, settle its ``depends_on``, add it
+          + to the graph,                                                
+      163 +    then move it to BLOCKED or SUBMITTED. True when it is SUBM
+          +ITTED and this                                                
+      164 +    orchestrator should go on and run it."""                  
+      165 +    task_id, user_id, repo = task["task_id"], task["user_id"],
+          + task["repo"]                                                 
+      166 +    infer = task["depends_on_source"] != "explicit"           
+      167 +    try:                                                      
+      168 +        if infer:                                             
+      169 +            _wait_for_older_plans(task)                       
+      170 +        candidates = store.plan_candidates(user_id, repo, task
+          +_id, MAX_CANDIDATES)                                          
+      171 +        main_files = sorted(store.git_read(repo, "main") or {}
+          +)                                                             
+      172 +        plan = task_planner.plan(task["task_description"], rep
+          +o, main_files, candidates)                                    
+      173 +        depends_on, reason = task["depends_on"], None         
+      174 +        if infer:                                             
+      175 +            graph = dependency_graph.load(user_id, repo)      
+      176 +            found = dependency_rules.match(plan, candidates, m
+          +ain_files, graph, MAX_DEPENDENCIES)                           
+      177 +            depends_on, reason = found.depends_on, found.reaso
+          +n                                                             
+      178 +    except Exception as exc:  # noqa: BLE001 -- fail closed: n
+          +o plan, no task                                               
+      179 +        if store.transition(task_id, ("PLANNING",), "FAILED", 
+          +error_message=f"planning failed: {exc}"):                     
+      180 +            store.emit(task_id, "planning_failed", str(exc))  
+      181 +            _finalize(task_id)                                
+      182 +        return False                                          
+      183 +                                                              
+      184 +    fields = {                                                
+      185 +        "plan": plan,                                         
+      186 +        "depends_on": depends_on,                             
+      187 +        "depends_on_source": "inferred" if infer else "explici
+          +t",                                                           
+      188 +        "dependency_reason": reason,                          
+      189 +    }                                                         
+      190 +    to = "BLOCKED" if depends_on else "SUBMITTED"             
+      191 +    if to == "SUBMITTED":                                     
+      192 +        fields["base_branch"] = "main"                        
+      193 +    if not store.transition(task_id, ("PLANNING",), to, **fiel
+          +ds):                                                          
+      194 +        return False  # cancelled while it was being planned  
+      195 +    store.emit(task_id, "task_planned", f"files={plan['files']
+          +} provides={plan['provides']} uses={plan['uses']}")           
+      196 +    if infer:                                                 
+      197 +        store.emit(task_id, "dependencies_inferred", f"{[store
+          +.label(d) for d in depends_on]}: {reason}")                   
+      198 +                                                              
+      199 +    try:                                                      
+      200 +        dependency_graph.add_task(user_id, repo, task_id, depe
+          +nds_on)                                                       
+      201 +    except Exception as exc:  # noqa: BLE001 -- the record sti
+          +ll gates it; the sweep finds it                               
+      202 +        store.emit(task_id, "graph_write_failed", str(exc))   
+      203 +    if to == "SUBMITTED":                                     
+      204 +        return True                                           
+      205 +    # Checked once more after the graph write: a predecessor t
+          +hat finished                                                  
+      206 +    # while this task was being planned reconciled before it w
+          +as in the graph.                                              
+      207 +    try_release(task_id)                                      
+      208 +    return False                                              
+      209 +                                                              
+      210 +                                                              
+      211 +def _wait_for_older_plans(task: dict[str, Any]) -> None:      
+      212 +    """The rules match a task against older tasks' plans, so w
+          +ait until every                                               
+      213 +    older task on the repo has one. Dependencies are worked ou
+          +t in submission                                               
+      214 +    order."""                                                 
+      215 +    deadline = time.monotonic() + PLAN_WAIT_S                 
+      216 +    while store.planning_ahead(task["user_id"], task["repo"], 
+          +task["task_id"]):                                             
+      217 +        if time.monotonic() > deadline:                       
+      218 +            raise TimeoutError("older tasks on this repo are s
+          +till being planned")                                          
+      219 +        time.sleep(POLL_S)                                    
+      220 +                                                              
+      221 +                                                              
+      222  # ── Dependency gating ───────────────────────────────────────
+           ─────────────
+      223 
+      224 
+      183 -def _dep_outcome(dep: dict[str, Any], start_when: str) -> tupl
+          -e[str, str]:                                                  
+      184 -    """('ok' | 'waiting' | 'failed', reason) for one predecess
+          -or."""                                                        
+      225 +def _dep_outcome(dep: dict[str, Any]) -> tuple[str, str]:     
+      226 +    """('ok' | 'waiting' | 'failed', reason) for one predecess
+          +or. Finished                                                  
+      227 +    means COMPLETED with its build and its tests green."""    
+      228      status = dep["status"]
+      186 -    if status in ("FAILED", "CANCELLED", "TIMED_OUT"):        
+      229 +    if status in store.DOOMED:                                
+      230          return "failed", status.lower() + (f" ({dep['error_mes
+           sage']})" if dep["error_message"] else "")
+      231      if status != "COMPLETED":
+      232          return "waiting", status
+      190 -    if dep["build_passed"] == 0:  # PR opened on a red build: 
+          -don't build on broken code                                    
+      233 +    if dep["build_passed"] == 0:                              
+      234          return "failed", "completed with a failed build"
+      192 -    if start_when == "completed":                             
+      193 -        return "ok", "completed"                              
+      194 -    if dep["pr_state"] == "merged":                           
+      195 -        return "ok", "merged"                                 
+      196 -    if dep["pr_state"] == "closed":                           
+      197 -        return "failed", "PR closed without merging"          
+      198 -    return "waiting", "PR not merged yet"                     
+      235 +    if dep["tests_passed"] == 0:                              
+      236 +        return "failed", "completed with failing tests"       
+      237 +    return "ok", "build and tests passed"                     
+      238 
+      239 
+      201 -def select_base_branch(deps: list[dict[str, Any]], start_when:
+          - str) -> tuple[str, list[str], str]:                          
+      202 -    """(base_branch, merge_branches, shape). Port of orchestra
+          -tion-base-branch.ts,                                          
+      203 -    plus the 'merged' gate, where the predecessors are already
+          - in main."""                                                  
+      204 -    if start_when == "merged":                                
+      205 -        return "main", [], "after-merge"                      
+      240 +def select_base_branch(deps: list[dict[str, Any]]) -> tuple[st
+          +r, list[str], str]:                                           
+      241 +    """(base_branch, merge_branches, shape). Port of orchestra
+          +tion-base-branch.ts."""                                       
+      242      branches = sorted({d["branch_name"] for d in deps if d["br
+           anch_name"]})
+      243      if not branches:
+      244          return "main", [], "root"
+     ...
+      257      if task is None or task["status"] != "BLOCKED":
+      258          return False
+      259      deps = [store.must_get_task(d) for d in task["depends_on"]
+           ]
+      224 -    outcomes = [(dep, *_dep_outcome(dep, task["start_when"])) 
+          -for dep in deps]                                              
+      260 +    outcomes = [(dep, *_dep_outcome(dep)) for dep in deps]    
+      261 
+      262      failed = [(dep, reason) for dep, state, reason in outcomes
+            if state == "failed"]
+      263      if failed:
+     ...
+      265          msg = f"dependency {store.label(dep['task_id'])} {reas
+           on}"
+      266          if store.transition(task_id, ("BLOCKED",), "CANCELLED"
+           , error_message=msg):
+      267              store.emit(task_id, "dependency_failed", msg)
+      232 -            reconcile_dependents(task_id)  # cascade: its depe
+          -ndents can never start either                                 
+      268 +            reconcile_dependents(task_id)  # and everything do
+          +wnstream of it                                                
+      269          return False
+      270      if any(state == "waiting" for _, state, _ in outcomes):
+      271          return False
+      272 
+      237 -    base, merges, shape = select_base_branch(deps, task["start
+          -_when"])                                                      
+      273 +    base, merges, shape = select_base_branch(deps)            
+      274      if not store.transition(task_id, ("BLOCKED",), "SUBMITTED"
+           , base_branch=base, merge_branches=merges):
+      275          return False  # a concurrent reconciler already releas
+           ed it
+      276      merged = [store.label_branch(m) for m in merges]
+     ...
+      280 
+      281 
+      282  def reconcile_dependents(task_id: str) -> None:
+      247 -    """Re-check every task waiting on ``task_id`` (the TaskTab
+          -le-stream reconciler)."""                                     
+      248 -    for dependent in store.dependents_of(task_id):            
+      249 -        try_release(dependent)                                
+      283 +    """Runs when ``task_id`` ends (the TaskTable-stream reconc
+          +iler), using the graph.                                       
+      284 
+      285 +    - It failed or was abandoned: cancel everything downstream
+          + of it.                                                       
+      286 +    - Its build and tests passed: the topological sort gives t
+          +he tasks that                                                 
+      287 +      can run now; release each one still BLOCKED.            
+      288 +    """                                                       
+      289 +    task = store.must_get_task(task_id)                       
+      290 +    graph = dependency_graph.load(task["user_id"], task["repo"
+          +])                                                            
+      291 +    state, reason = _dep_outcome(task)                        
+      292 +    if state == "failed":                                     
+      293 +        for t in graph.downstream(task_id):                   
+      294 +            kind = "dependency" if task_id in graph.deps.get(t
+          +, []) else "upstream task"                                    
+      295 +            msg = f"{kind} {store.label(task_id)} {reason}"   
+      296 +            if store.transition(t, ("BLOCKED",), "CANCELLED", 
+          +error_message=msg):                                           
+      297 +                store.emit(t, "dependency_failed", msg)       
+      298 +    elif state == "ok":                                       
+      299 +        tasks = store.get_tasks(graph.topological_order())    
+      300 +        done = {t for t, rec in tasks.items() if _dep_outcome(
+          +rec)[0] == "ok"}                                              
+      301 +        for t in graph.runnable(done):                        
+      302 +            if tasks.get(t, {}).get("status") == "BLOCKED":   
+      303 +                try_release(t)                                
+      304 
+      305 +                                                              
+      306  def sweep_blocked() -> int:
+      307      """Re-check every BLOCKED task (the scheduled stranded swe
+           ep): catches lost
+      254 -    stream events. Returns how many it released."""           
+      308 +    stream events and lost graph writes. Returns how many it r
+          +eleased."""                                                   
+      309      return sum(try_release(t) for t in store.task_ids_in_statu
+           s("BLOCKED"))
+      310 
+      311 
+     ...
+      320 
+      321 
+      322  def orchestrate_task(task_id: str) -> None:
+      269 -    # 1. load-task                                            
+      323 +    # 0. (new) plan, settle depends_on, then block or start th
+          +e task.                                                       
+      324      task = store.get_task(task_id)
+      271 -    if task is None or task["status"] != "SUBMITTED":         
+      325 +    if task is None:                                          
+      326          return
+      327 +    if task["status"] == "PLANNING":                          
+      328 +        if not plan_task(task):                               
+      329 +            return                                            
+      330 +        task = store.must_get_task(task_id)                   
+      331 +    # 1. load-task                                            
+      332 +    if task["status"] != "SUBMITTED":                         
+      333 +        return                                                
+      334      # 2. admission-control and 2b. pre-flight are not simulate
+           d.
+      335 
+      336      # 3. hydrate-context. The conditional claim means a duplic
+           ate orchestrator
+     ...
+      344          "branch_name": task["branch_name"],
+      345          "base_branch": task["base_branch"],
+      346          "merge_branches": task["merge_branches"],
+      347 +        "plan": task["plan"],                                 
+      348      }}
+      349 
+      350      # 4. start-session
+     ...
+      378          reconcile_dependents(task_id)
+      379 
+      380 
+      319 -# ── Other inputs that can unblock or doom a dependent ───────
+          -─────────────                                                 
+      381 +# ── Abandoning a task ───────────────────────────────────────
+          +─────────────                                                 
+      382 
+      383 
+      384  def cancel_task(task_id: str) -> bool:
+      385      ok = store.transition(
+      324 -        task_id, ("BLOCKED", "SUBMITTED", "HYDRATING", "RUNNIN
+          -G"), "CANCELLED", error_message="cancelled by user"           
+      386 +        task_id, ("PLANNING", "BLOCKED", "SUBMITTED", "HYDRATI
+          +NG", "RUNNING"), "CANCELLED",                                 
+      387 +        error_message="cancelled by user",                    
+      388      )
+      389      if ok:
+      390          store.emit(task_id, "task_cancelled", "by user")
+      391          reconcile_dependents(task_id)
+      392      return ok
+      330 -                                                              
+      331 -                                                              
+      332 -def merge_pr(task_id: str) -> None:                           
+      333 -    """The GitHub "PR merged" webhook: fold the branch into ma
+          -in."""                                                        
+      334 -    task = store.must_get_task(task_id)                       
+      335 -    assert task["status"] == "COMPLETED" and task["pr_state"] 
+          -== "open", "nothing to merge"                                 
+      336 -    main = store.git_read(task["repo"], "main") or {}         
+      337 -    main.update(store.git_read(task["repo"], task["branch_name
+          -"]) or {})                                                    
+      338 -    store.git_write(task["repo"], "main", main)               
+      339 -    store.update_task(task_id, pr_state="merged")             
+      340 -    store.emit(task_id, "pr_merged", f"{store.label_branch(tas
+          -k['branch_name'])} -> main")                                  
+      341 -    reconcile_dependents(task_id)                             
+      342 -                                                              
+      343 -                                                              
+      344 -def close_pr(task_id: str) -> None:                           
+      345 -    """The GitHub "PR closed without merge" webhook."""       
+      346 -    store.update_task(task_id, pr_state="closed")             
+      347 -    store.emit(task_id, "pr_closed", "without merging")       
+      348 -    reconcile_dependents(task_id)                             
+
+⏺ Agent runtime: run tests, and pass the plan to the coder.
+
+⏺ Bash(python3 - <<'EOF'
+      p = "agent_runtime.py"…)
+  ⎿  ok
+     2026-12-09-183223-local-command-caveatthe-command-below-was-run-d.txt
+     E-task-update.md
+     … +12 lines (ctrl+o to expand)
+  ⎿  Updated agent_runtime.py +12 -5
+       5 
+       6    1. set up the branch: cut from ``base_branch`` and merge ``me
+          rge_branches``
+       7       in (what agent/src/repo.py does for stacked and diamond ch
+          ildren),
+       8 -  2. run a LangChain chain as the coding agent,                
+       9 -  3. run the "build", open the "PR",                           
+       8 +  2. run a LangChain chain as the coding agent, with the orches
+         +trator's plan,                                                 
+       9 +  3. run the "build" and the "tests", open the "PR",           
+      10    4. write the terminal status itself (agent/src/task_state.py)
+          .
+      11 
+      12  Run on its own:  uv run uvicorn agent_runtime:app --port 8765
+     ...
+      68              '{{"files": {{"<path>": "<full new file content>"}}
+          , "summary": "<one sentence>"}}'
+      69          ),
+      70      ),
+      71 -    ("human", "TASK: {task}\n\nFILES ON YOUR BRANCH:\n{file_lis
+         -t}\n\nCONTENTS:\n{contents}"),                                 
+      71 +    ("human", "TASK: {task}\n\nPLAN:\n{plan}\n\nFILES ON YOUR B
+         +RANCH:\n{file_list}\n\nCONTENTS:\n{contents}"),                
+      72  ])
+      73 
+      74 
+     ...
+      158          result = coding_chain().invoke({
+      159              "repo": repo,
+      160              "task": desc,
+      161 +            "plan": json.dumps(inp.get("plan") or {}, indent=1
+          +),                                                            
+      162              "file_list": "\n".join(f"- {p}" for p in sorted(fi
+           les)) or "(none)",
+      163              "contents": "\n\n".join(f"--- {p}\n{c}" for p, c i
+           n sorted(files.items())),
+      164          })
+     ...
+      167          store.emit(task_id, "agent_summary", str(result.get("s
+           ummary", ""))[:120])
+      168 
+      169          build_passed = "[fail-build]" not in desc
+      170 +        tests_passed = build_passed and "[fail-tests]" not in 
+          +desc  # no build, no test run                                 
+      171          pr_base = inp.get("base_branch") or "main"
+      172          pr_url = f"https://github.com/{repo}/pull/sim-{task_id
+           }"
+      173          written = store.transition(
+      174              task_id, ("HYDRATING", "RUNNING"), "COMPLETED",
+      173 -            build_passed=int(build_passed), pr_url=pr_url, pr_
+          -base=pr_base, pr_state="open",                                
+      175 +            build_passed=int(build_passed), tests_passed=int(t
+          +ests_passed),                                                 
+      176 +            pr_url=pr_url, pr_base=pr_base, pr_state="open",  
+      177          )
+      178          if written:
+      176 -            store.emit(task_id, "agent_pr_opened", f"base={sto
+          -re.label_branch(pr_base)} build={'passed' if build_passed else
+          - 'FAILED'}")                                                  
+      179 +            green = {True: "passed", False: "FAILED"}         
+     … +7 lines (ctrl+o to expand)
+  ⎿  Deleted dependency_planner.py -120
+        1 -"""Dependency planner: a small model that fills in ``depends_o
+          -n`` at submit time.                                           
+        2 -                                                              
+        3 -Runs inside create_task_core, before the task row is written, 
+          -so the task is                                                
+        4 -created BLOCKED or SUBMITTED correctly and no coding agent eve
+          -r starts without                                              
+        5 -its predecessors. It sees the new task and the user's in-fligh
+          -t tasks on the                                                
+        6 -same repo (tasks whose code is not on main yet), and picks the
+          - ones the new                                                 
+        7 -task needs.                                                   
+        8 -                                                              
+        9 -Its answer is a suggestion, not trusted: ids outside the candi
+          -date list are                                                 
+       10 -dropped, and the result then goes through the same _validate_d
+          -ependencies as                                                
+       11 -an explicit ``depends_on``.                                   
+       12 -                                                              
+       13 -Offline by default (SimulatedPlanner, a keyword-overlap stand-
+          -in). For a real                                               
+       14 -small model: SIM_PLANNER_LLM=anthropic:claude-haiku-5-5 (uv ru
+          -n --extra llm).                                               
+       15 -"""                                                           
+       16 -                                                              
+       17 -from __future__ import annotations                            
+       18 -                                                              
+       19 -import json                                                   
+       20 -import os                                                     
+       21 -import re                                                     
+       22 -from dataclasses import dataclass                             
+       23 -from typing import Any                                        
+       24 -                                                              
+       25 -import store                                                  
+       26 -from langchain_core.language_models.chat_models import BaseCha
+          -tModel  # pyright: ignore[reportMissingImports]               
+       27 -from langchain_core.messages import AIMessage, BaseMessage  # 
+          -pyright: ignore[reportMissingImports]                         
+       28 -from langchain_core.output_parsers import JsonOutputParser  # 
+          -pyright: ignore[reportMissingImports]                         
+       29 -from langchain_core.outputs import ChatGeneration, ChatResult 
+          - # pyright: ignore[reportMissingImports]                      
+       30 -from langchain_core.prompts import ChatPromptTemplate  # pyrig
+          -ht: ignore[reportMissingImports]                              
+       31 -from langchain_core.runnables import Runnable  # pyright: igno
+          -re[reportMissingImports]                                      
+       32 -                                                              
+       33 -MAX_CANDIDATES = 20                                           
+       34 -                                                              
+       35 -PROMPT = ChatPromptTemplate.from_messages([                   
+       36 -    (                                                         
+       37 -        "system",                                             
+       38 -        (                                                     
+       39 -            "You decide which in-flight coding tasks a new tas
+          -k must wait for. A new task "                                 
+       40 -            "depends on an in-flight task only if it needs cod
+          -e that task is adding (a column, "                            
+     … +80 lines (ctrl+o to expand)
+
+⏺ Now the harness scenarios.
+
+⏺ Bash(python3 - <<'EOF'
+      p = "harness.py"…)
+  ⎿  ok
+     agent runtime: http://127.0.0.1:58814   coder: offline coder   planner
+     : offline planner
+     … +71 lines (ctrl+o to expand)
+  ⎿  Updated harness.py +74 -62
+      23 
+      24  import agent_runtime
+      25  import control_plane as cp
+      26 -import dependency_planner                                      
+      26 +import dependency_graph                                        
+      27  import store
+      28 +import task_planner                                            
+      29 
+      30  REPO = "acme/shop"
+      31  OTHER_REPO = "acme/other"
+     ...
+      58 
+      59 
+      60  def submit(title: str, desc: str, depends_on: tuple[str, ...] |
+           None = (), *, user: str = "alice",
+      60 -           repo: str = REPO, start_when: str = "completed", key
+         -: str | None = None,                                           
+      61 -           expect: int = 201) -> cp.Response:                  
+      62 -    """``depends_on=None`` leaves the field out, so the planner
+         - infers it."""                                                 
+      63 -    body: dict[str, Any] = {"title": title, "repo": repo, "task
+         -_description": desc, "start_when": start_when}                 
+      61 +           repo: str = REPO, key: str | None = None, expect: in
+         +t = 201) -> cp.Response:                                       
+      62 +    """``depends_on=None`` leaves the field out, so the rules i
+         +nfer it from the plan."""                                      
+      63 +    body: dict[str, Any] = {"title": title, "repo": repo, "task
+         +_description": desc}                                           
+      64      if depends_on is not None:
+      65          body["depends_on"] = list(depends_on)
+      66      resp = cp.create_task_core(body, user, key)
+     ...
+      79 
+      80 
+      81  def guess(title: str, desc: str, **kw: Any) -> str:
+      82 -    """Submit without depends_on: the planner model decides."""
+      82 +    """Submit without depends_on: the orchestrator plans it and
+         + the rules decide."""                                          
+      83      return submit(title, desc, None, repo=INFER_REPO, **kw).bod
+          y["task_id"]
+      84 
+      85 
+      86 +def planned(*task_ids: str, timeout: float = 10) -> None:      
+      87 +    """Wait until the orchestrator has planned each task."""   
+      88 +    deadline = time.monotonic() + timeout                      
+      89 +    while any(status(t) == "PLANNING" for t in task_ids):      
+      90 +        if time.monotonic() > deadline:                        
+      91 +            raise AssertionError(f"still planning: {[store.labe
+         +l(t) for t in task_ids]}")                                     
+      92 +        time.sleep(0.02)                                       
+      93 +                                                               
+      94 +                                                               
+     … +194 lines (ctrl+o to expand)
+  ⎿  (timeout 3m)
+
+⏺ All 6 pass. Checking for flakiness and eyeballing the inferred event log:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ Rules behave as intended (D drops A since B already waits on A). Updating the
+  README:
+
+⏺ Write(README.md)
+  ⎿  Added 34 lines, removed 24 lines
+      1  # E1 dependency simulation
+      2 
+      3 -A bare-minimum model of ABCA (`../abca`) with one addition: any 
+        -task can declare `depends_on`. Task B waits until task A is fini
+        -shed, then starts from A's branch.                              
+      3 +A bare-minimum model of ABCA (`../abca`) with one addition: any 
+        +task can depend on other tasks. The orchestrator plans every tas
+        +k, and fixed rules turn the plan into `depends_on`. Task B waits
+        + until task A's build and tests pass, then starts from A's branc
+        +h.                                                              
+      4 
+      5  ```bash
+      6  uv run harness.py                    # all scenarios
+     ...
+      12 
+      13  | Sim | ABCA | Role |
+      14  |---|---|---|
+      15 -| `agent_runtime.py` | `agent/src/server.py`, `pipeline.py`, `r
+         -epo.py`, `task_state.py` | FastAPI app with `POST /invocations`
+         - and `GET /ping`. It sets up the branch (`base_branch` + `merge
+         -_branches`), runs a LangChain chain (`prompt \| llm \| JsonOutp
+         -utParser`), opens a "PR" and writes its own terminal status. | 
+      16 -| `dependency_planner.py` | none (new) | A small LangChain mode
+         -l that fills in `depends_on` when the submit leaves it out. It 
+         -runs inside create-task, before any agent. |                   
+      17 -| `control_plane.py` | `create-task-core.ts`, `orchestrate-task
+         -.ts`, `orchestration-release.ts`, `orchestration-reconcile.ts`,
+         - `orchestration-base-branch.ts` | Create-task flow, orchestrato
+         -r, dependency reconciler and stranded sweep. |                 
+      18 -| `store.py` | DynamoDB TaskTable / TaskEventsTable, GitHub | S
+         -QLite. `transition()` is the conditional write (`ConditionExpre
+         -ssion`). Branches are stored as `{path: content}`. |           
+      15 +| `agent_runtime.py` | `agent/src/server.py`, `pipeline.py`, `r
+         +epo.py`, `task_state.py` | FastAPI app with `POST /invocations`
+         + and `GET /ping`. It sets up the branch (`base_branch` + `merge
+         +_branches`), runs a LangChain chain (`prompt \| llm \| JsonOutp
+         +utParser`) with the task and its plan, runs the build and the t
+         +ests, opens a "PR" and writes its own terminal status. |       
+      16 +| `control_plane.py` | `create-task-core.ts`, `orchestrate-task
+         +.ts`, `orchestration-release.ts`, `orchestration-reconcile.ts`,
+         + `orchestration-base-branch.ts` | Create-task flow, orchestrato
+         +r (with the new planning step), dependency reconciler and stran
+         +ded sweep. |                                                   
+      17 +| `task_planner.py` | none (new) | The orchestrator's planning 
+         +step: a LangChain chain that turns a task into a plan (`files`,
+         + `provides`, `uses`). |                                        
+      18 +| `dependency_rules.py` | none (new) | Deterministic rules that
+         + compute `depends_on` from the plans. No model picks a dependen
+         +cy. |                                                          
+      19 +| `dependency_graph.py` | none (new) | The dependency graph: a 
+         +hashmap `{task_id: [depends_on]}` per user and repo, kept in ob
+         +ject storage. Downstream walk and Kahn's topological sort. |   
+      20 +| `store.py` | DynamoDB TaskTable / TaskEventsTable, S3, GitHub
+         + | SQLite. `transition()` is the conditional write (`ConditionE
+         +xpression`). `objects` is the S3 bucket, with conditional puts.
+         + Branches are stored as `{path: content}`. |                   
+      21  | `harness.py` | `bgagent submit` + tests | Scenarios with asse
+          rts. |
+      22 
+      23  The flow, with the new steps in bold:
+      24 
+      23 -`create_task_core`: validate → idempotency → **infer deps (if `
+         -depends_on` was left out)** → **validate deps** → record (**`BL
+         -OCKED`** if it has deps, else `SUBMITTED`) → write record + **e
+         -dges** → event → orchestrator, or **re-check deps after the wri
+         -te**.                                                          
+      25 +`create_task_core`: validate → idempotency → **validate an expl
+         +icit `depends_on`** → write the record as **`PLANNING`** → even
+         +t → orchestrator.                                              
+      26 
+      25 -A task finishes → `_finalize` → **`reconcile_dependents`** → **
+         -`try_release`**: conditional `BLOCKED→SUBMITTED` with the base 
+         -branch → orchestrator → `POST /invocations`.                   
+      27 +`orchestrate_task`: **plan** → **rules fill `depends_on`** (if 
+         +the submit left it out) → **`BLOCKED`** if it has deps, else `S
+         +UBMITTED` → **add the task to the graph** → **re-check deps** (
+         +if blocked), or hydrate → `POST /invocations`.                 
+      28 
+      29 +A task ends → `_finalize` → **`reconcile_dependents`**:        
+      30 +- It failed or was abandoned: **cancel everything downstream of
+         + it** in the graph.                                            
+      31 +- Its build and tests passed: **the topological sort gives the 
+         +tasks that can run now** → `try_release`: conditional `BLOCKED→
+         +SUBMITTED` with the base branch → orchestrator → `POST /invocat
+         +ions`.                                                         
+      32 +                                                               
+      33  ## Design choices built into the sim
+      34 
+      29 -- **Where the dependency lives:** `depends_on` sits on the task
+         - record and can't change after creation. A `task_deps` table ho
+         -lds the reverse index ("who waits on A"); in DynamoDB that woul
+         -d be a GSI or an edge table.                                   
+      30 -- **What "finished" means:** set per task with `start_when`.   
+      31 -  - `completed` (the default): A is `COMPLETED` and its build d
+         -id not fail. B stacks on A's branch. With 2+ predecessors (a di
+         -amond), B branches off main and merges every predecessor branch
+         - in.                                                           
+      32 -  - `merged`: A's PR is merged. B starts from main, which alrea
+         -dy contains A.                                                 
+      33 -- **A fails, builds red, is cancelled, or its PR is closed:** B
+         - is `CANCELLED` with the reason, and so is everything downstrea
+         -m of B. None of them ever starts.                              
+      35 +- **Where the dependency lives:**                              
+      36 +  - On the task record: `depends_on`, set once when planning en
+         +ds and never changed. This copy gates a release.               
+      37 +  - In the graph: one object per user and repo in object storag
+         +e, `dep-graphs/<user>/<repo>.json`, holding `{task_id: [task id
+         +s it depends on]}`. Dependents, the downstream walk and the top
+         +ological order all come from it.                               
+      38 +  - Graph writes are conditional puts (If-Match), retried on co
+         +nflict, so concurrent tasks never lose an edge. A lost graph wr
+         +ite only delays a release until the sweep. It can't start a tas
+         +k early, because the release checks the record.                
+      39  - **Who sets `depends_on`:**
+      35 -  - The caller can pass it. `[]` means no dependencies, and the
+         - planner is skipped.                                           
+      36 -  - If it's left out, the planner model picks from the user's i
+         -n-flight tasks on the same repo: tasks whose code isn't on main
+         - yet.                                                          
+      37 -  - Ids the model makes up are dropped, and the result is valid
+         -ated like an explicit list.                                    
+      38 -  - If the planner fails, the submit gets a `503`. Starting the
+         - task without its predecessor would open a broken PR, so this f
+         -ails closed.                                                   
+      39 -- **Cycles:** they can't form. `depends_on` can only name tasks
+         - that already exist, so every edge points at an older task.    
+      40 -- **B never starts twice:** `BLOCKED→SUBMITTED` and `SUBMITTED→
+         -HYDRATING` are conditional writes, so only one caller wins each
+         -. A duplicate submit with the same `Idempotency-Key` gets back 
+         -the original task.                                             
+      41 -- **B created just as A finishes:** `create_task_core` re-check
+         -s B's deps after writing B, and `sweep_blocked()` catches any r
+         -econcile event that gets lost.                                 
+      40 +  - The caller can pass it. It's validated at submit (`400`/`40
+         +9`). `[]` means no dependencies.                               
+      41 +  - If it's left out, the orchestrator fills it in after planni
+         +ng. The planner (a LangChain chain) writes the plan: the `files
+         +` the task creates or edits, the objects or features it `provid
+         +es`, and the ones it `uses`. Objects are named `kind:name`, for
+         + example `column:discount` or `endpoint:GET /orders/{id}/discou
+         +nt`.                                                           
+      42 +  - Then fixed rules decide. Task T depends on an older in-flig
+         +ht task P when T's files or uses name something specific to P: 
+         +an object P provides, or a file P creates (one in P's plan that
+         + isn't on main). Editing a file that's already on main is not a
+         + dependency.                                                   
+      43 +  - Redundant edges are dropped. If T needs A and B, and B alre
+         +ady waits on A, T depends only on B and stacks on B's branch, w
+         +hich holds A's code.                                           
+      44 +  - Rules run in submission order. A task waits until every old
+         +er task on the repo has a plan, so it's matched against all of 
+         +them.                                                          
+      45 +  - If planning fails, the task ends `FAILED` and never reaches
+         + the coding agent. This fails closed: starting it without its p
+         +redecessor would open a broken PR.                             
+      46 +- **What "finished" means:** A is `COMPLETED`, and its build an
+         +d its tests passed. B then starts from A's branch. With 2+ pred
+         +ecessors (a diamond), B branches off main and merges every pred
+         +ecessor branch in.                                             
+      47 +- **A fails, builds red, fails its tests, times out or is cance
+         +lled (abandoned):** everything downstream of A in the graph is 
+         +`CANCELLED` with the reason. None of them ever starts.         
+      48 +- **Cycles:** they can't form. Dependencies only point at older
+         + tasks: an explicit `depends_on` can only name tasks that alrea
+         +dy exist, and the rules only look at older tasks. The topologic
+         +al sort (Kahn) refuses a cycle anyway, and the graph is never w
+         +ritten with one.                                               
+      49 +- **B never starts twice:** `PLANNING→BLOCKED/SUBMITTED`, `BLOC
+         +KED→SUBMITTED` and `SUBMITTED→HYDRATING` are conditional writes
+         +, so only one caller wins each. A duplicate submit with the sam
+         +e `Idempotency-Key` gets back the original task.               
+      50 +- **B planned just as A finishes:** after adding B to the graph
+         +, the orchestrator re-checks B's deps, and `sweep_blocked()` ca
+         +tches any reconcile that gets lost.                            
+      51 
+      52  ## Knobs
+      53 
+      54  | Env / marker | Effect |
+      55  |---|---|
+      56  | `[fail]` in a description | The agent crashes, so the task en
+          ds `FAILED`. |
+      48 -| `[fail-build]` in a description | The task ends `COMPLETED`, 
+         -but its build fails. |                                         
+      49 -| `SIM_LLM=anthropic:claude-haiku-5-5` | Uses a real model thro
+         -ugh `init_chat_model`. Needs `uv run --extra llm` and `ANTHROPI
+         -C_API_KEY`. Without it, the offline `SimulatedCoder` is used. |
+      50 -| `SIM_PLANNER_LLM=anthropic:claude-haiku-5-5` | Uses a real sm
+         -all model for the planner (10 s timeout, 1 retry). Without it, 
+         -the offline `SimulatedPlanner` is used, which picks a task when
+         - the two descriptions share 2 or more significant words. |     
+      57 +| `[fail-build]` in a description | The task ends `COMPLETED`, 
+         +but its build fails (so no tests run). |                       
+      58 +| `[fail-tests]` in a description | The task ends `COMPLETED` w
+         +ith a green build, but its tests fail. |                       
+      59 +| `SIM_LLM=anthropic:claude-haiku-5-5` | Uses a real model for 
+         +the coder through `init_chat_model`. Needs `uv run --extra llm`
+         + and `ANTHROPIC_API_KEY`. Without it, the offline `SimulatedCod
+         +er` is used. |                                                 
+      60 +| `SIM_PLANNER_LLM=anthropic:claude-haiku-5-5` | Uses a real mo
+         +del for the plan (30 s timeout, 1 retry). Without it, the offli
+         +ne `SimulatedPlanner` is used: an object right after "add"/"cre
+         +ate" is provided, any other object is used, and file paths in t
+         +he text are files. |                                           
+      61  | `AGENT_URL=http://127.0.0.1:8765` | Uses an agent runtime you
+           started yourself with `uv run uvicorn agent_runtime:app --port
+           8765`. |
+      52 -| `SIM_AGENT_DELAY`, `SIM_POLL`, `SIM_TASK_TIMEOUT`, `SIM_DB` |
+         - How long the agent "works", the orchestrator's poll interval, 
+         -the task timeout, and the DB path. |                           
+      62 +| `SIM_AGENT_DELAY`, `SIM_POLL`, `SIM_TASK_TIMEOUT`, `SIM_PLAN_
+         +WAIT`, `SIM_DB` | How long the agent "works", the orchestrator'
+         +s poll interval, the task timeout, how long a task waits for ol
+         +der tasks to be planned, and the DB path. |                    
+      63 
+      64  ## Not simulated
+      65 
+      56 -Not simulated: admission control and concurrency caps, guardrai
+         -ls, budgets, auth, retrying a failed dependency, and retargetin
+         -g a stacked PR after its base merges.                          
+      66 +Not simulated: admission control and concurrency caps, guardrai
+         +ls, budgets, auth, retrying a failed dependency, PR merge webho
+         +oks (a merged task's code is on main, so it would stop being a 
+         +candidate), pruning finished tasks from the graph, recovering a
+         + task left in `PLANNING` by a crashed orchestrator, and retarge
+         +ting a stacked PR after its base merges.                       
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ I've changed the E1 sim to follow your solution in E-task-update.md. All 6
+  harness scenarios pass, and they passed on 5 repeat runs too. Nothing is
+  committed.
+
+  What changed, point by point:
+  - Graph in object storage: the new dependency_graph.py keeps one JSON hashmap
+    {task_id: [deps]} per user and repo, at dep-graphs/<user>/<repo>.json. It
+    replaces the task_deps table. Writes are conditional puts that retry when
+    two writers collide. store.py gained a small fake S3 table to hold these
+    objects.
+  - Topological sort on completion: when a task finishes green,
+    reconcile_dependents runs Kahn's algorithm over the graph and releases every
+    blocked task whose dependencies are all done. The sort also refuses to
+    store a cycle.
+  - Fail or abandon cancels everything downstream: the reconciler walks the
+    graph and cancels the whole downstream chain. Each cancelled task records
+    the root cause, e.g. "upstream task A:crash failed".
+  - Completed means build and tests pass: the agent now runs tests and stores a
+    tests_passed flag. A [fail-tests] marker in a description simulates failing
+    tests, and a task with failing tests counts as a failed dependency.
+  - Plan first, then fixed rules fill depends_on:
+    - Every task now starts in a PLANNING state. The orchestrator's planning
+      step (task_planner.py) writes a plan listing the files the task touches
+      and the objects it adds or uses.
+    - dependency_rules.py then sets the dependencies: a task depends on an older
+      in-flight task if it uses an object that task adds, or a new file that
+      task creates. Editing a file that's already on main doesn't count.
+    - If a task needs both A and B, and B already waits on A, the redundant link
+      to A is dropped, so the task builds on B's branch.
+    - The coding agent also receives the plan.
+
+  Behaviour changes you should know about:
+  - I removed the start_when=merged option and the merge/close-PR handlers,
+    because your solution defines "finished" as build and tests passing. If you
+    want the merged option back, say so.
+  - A planner failure now fails the task instead of rejecting the submit.
+    Planning moved off the submit path into the orchestrator, so the submit
+    always returns 201 and the task then ends FAILED. It still never reaches the
+    coding agent.
+  - A task without explicit dependencies waits until all older tasks on its repo
+    have a plan. Without this wait, a task planned at the same time as an older
+    one could miss a dependency on it.
+  - I deleted dependency_planner.py. Your uncommitted pyright-ignore comments
+    are carried over into task_planner.py.
+
+  I also updated the harness: I removed the merged scenario, added a
+  failing-tests case, and rewrote the inferred scenario around the plan-based
+  rules. The README is updated to match.
+
+✻ Brewed for 11m 24s · done 9:18 PM
+
+※ recap: I rebuilt the E1 dependency sim to follow your E-task-update solution, and all 6 harness scenarios pass. Next, you decide whether to restore the "start after PR merged" option I removed, then commit. (turn off recaps in /config)
+
+❯ write and run the diamond case, where C depends on both A and B, keep 3       
+  scenarios, Both pass, One fail, Both fail                                     
+
+  Ran 1 shell command (ctrl+o to expand)
+
+⏺ A stale SCENARIOS reference meant the diamond() stub you began never ran. I'm
+  replacing the old function with the three-case version and deleting the stub. 
+  · summary
+
+⏺ Bash(python3 - <<'EOF'
+      p = "harness.py"…)
+  ⎿  ok
+     agent runtime: http://127.0.0.1:59150   coder: offline coder   planner
+     : offline planner
+     … +43 lines (ctrl+o to expand)
+  ⎿  Updated E-task-update.md +1
+      48  This should go to the orchestrator module, where an LLM will re
+          ad the ask, design a solution around the issue and starts writi
+          ng code.
+      49  The QA Agent will work on the test and code review.
+      50 
+      51 +Meanwhile                                                      
+  ⎿  Updated harness.py +30 -9
+      190 
+      191 
+      192  def diamond() -> None:
+      193 -    """A, B -> C: C branches off main and merges both predeces
+          -sor branches in."""                                           
+      194 -    a = new("A:column", "Add a discount column")              
+      195 -    b = new("B:index", "Add an index on orders.total")        
+      196 -    c = new("C:report", "Discount report that uses the index",
+          - a, b)                                                        
+      193 +    """A, B -> C, three ways: both pass, one fails, both fail.
+          +"""                                                           
+      194 +    print("\n  -- both pass: C branches off main and merges bo
+          +th predecessor branches in")                                  
+      195 +    a = new("A1:column", "Add a discount column")             
+      196 +    b = new("B1:index", "Add an index on orders.total")       
+      197 +    c = new("C1:report", "Discount report that uses the index"
+          +, a, b)                                                       
+      198      ta, tb, tc = wait(a, b, c)
+      198 -    assert tc["status"] == "COMPLETED"                        
+      199 +    assert ta["status"] == tb["status"] == tc["status"] == "CO
+          +MPLETED"                                                      
+      200      assert tc["base_branch"] == "main"
+      201      assert tc["merge_branches"] == sorted([ta["branch_name"],
+           tb["branch_name"]])
+      201 -    assert {own_change(a), own_change(b)} <= files(c)         
+      202 +    assert {own_change(a), own_change(b)} <= files(c), "C must
+          + see both changes"                                            
+      203 +    assert store.invocation_count(c) == 1                     
+      204 +    summary(a, b, c)                                          
+      205 +                                                              
+      206 +    print("\n  -- one fails: B passing is not enough, C is can
+          +celled and never starts")                                     
+      207 +    a = new("A2:crash", "[fail] Add a discount column")       
+      208 +    b = new("B2:index", "Add an index on orders.total")       
+      209 +    c = new("C2:report", "Discount report that uses the index"
+          +, a, b)                                                       
+      210 +    ta, tb, tc = wait(a, b, c)                                
+      211 +    assert ta["status"] == "FAILED" and tb["status"] == "COMPL
+          +ETED"                                                         
+      212 +    assert tc["status"] == "CANCELLED" and "A2:crash" in tc["e
+          +rror_message"], tc["error_message"]                           
+      213 +    assert store.invocation_count(c) == 0, "C must never start
+          +"                                                             
+      214 +    summary(a, b, c)                                          
+      215 +                                                              
+      216 +    print("\n  -- both fail: C is cancelled exactly once and n
+          +ever starts")                                                 
+      217 +    a = new("A3:red", "[fail-build] Add a discount column")   
+      218 +    b = new("B3:tests", "[fail-tests] Add an index on orders.t
+          +otal")                                                        
+      219 +    c = new("C3:report", "Discount report that uses the index"
+          +, a, b)                                                       
+      220 +    ta, tb, tc = wait(a, b, c)                                
+      221 +    assert ta["status"] == tb["status"] == "COMPLETED"        
+      222 +    assert ta["build_passed"] == 0 and tb["build_passed"] == 1
+          + and tb["tests_passed"] == 0                                  
+      223 +    assert tc["status"] == "CANCELLED" and store.invocation_co
+          +unt(c) == 0                                                   
+     … +14 lines (ctrl+o to expand)
+  ⎿  (timeout 2m)
+
+⏺ All three cases pass. A quick check that the full suite still passes and the
+  cases aren't flaky:
+
+⏺ Bash(for i in 1 2 3 4 5; do SIM_QUIET=1 uv run harness.py 2>&1 | tail -1;
+      done)
+  ⎿  6 passed, 0 failed
+     6 passed, 0 failed
+     6 passed, 0 failed
+     … +2 lines (ctrl+o to expand)
+  ⎿  Updated E-task-update.md +1
+      47 
+      48  This should go to the orchestrator module, where an LLM will re
+          ad the ask, design a solution around the issue and starts writi
+          ng code.
+      49  The QA Agent will work on the test and code review.
+      50 +                                                               
+  ⎿  (timeout 6m 40s)
+⏺ I rewrote the diamond scenario in harness.py to run all three cases, with C
+  depending on both A and B, and all three pass. The full suite also passed 6/6
+  on five repeat runs.
+
+  Case: Both pass
+  A: done, build and tests OK
+  B: done, build and tests OK
+  C: Done. It started from main with both branches merged in and saw both
+    changes. It was started exactly once.
+  ────────────────────────────────────────
+  Case: One fails
+  A: agent crash ([fail])
+  B: done, build and tests OK
+  C: Cancelled with the reason "dependency A2:crash failed". It was never
+    started.
+  ────────────────────────────────────────
+  Case: Both fail
+  A: build fails ([fail-build])
+  B: tests fail ([fail-tests])
+  C: Cancelled exactly once, by whichever failure arrived first (B3 in this
+    run). It was never started.
+
+  In the both-fail case, the test also checks that C has only one cancellation
+  event, even though both of its dependencies failed.
+
+  I removed your empty diamond() placeholder from below the scenario list. It
+  was never running, because the list still pointed at the old diamond.
+
+  The three cases run as one scenario, so uv run harness.py diamond still works.
+  I can split them into separately selectable scenarios if you prefer.
+
+✻ Cooked for 1m 20s · done 9:29 PM
+
+❯ /export                                                                       
+  ⎿  Conversation copied to clipboard
