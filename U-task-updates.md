@@ -157,3 +157,31 @@ The DyanmoDb Table is defined in `cdk/src/constructs/task-table.ts`, created in 
 createTaskCore creates the row, orachestrator changes the status and agent writes final status in agent/src/task_state.py.
 
 The history of what happened to a task goes to a separate table, TaskEventsTable. 
+
+
+
+# U2 Agentic Platform
+
+According to the repo README.md, when the user will ask to "Summarise what we discussed yesterday" in the chat,  
+The request hits the FastAPI server (implementation at : `src/agentic_platform/agent/agentic_chat/server.py`)
+
+The FastAPI server then directs the `/invoke` requests to the controller layer. `Controller` object maps the request to the LLM model object `StrandsAgenticChatAgent` that are present in `src/agentic_platform/agent/agentic_chat/agent/agentic_chat_agent.py` via the `.invoke` method. Important thing to note here is that Streamed Events are illegal to pass via this `.invoke()` method and requires the user to use `/create_stream` API call instead; which calls the `StrandsAgenticChatAgent.invoke_stream()` method.
+
+The user identity is done in the `AuthMiddleware` class that resides in the `middleware/auth` which is invoked in the `server.py` file via the `configuration_server_middleware(app, path_prefix="/api/agentic-chat")` method call and sets the middleware. 
+
+Generally speaking, the history is supposed to be written in a context object and a window of history is passed to the LLM for contextual inference. In the `agentic_platform/agent/agentic_chat/ ` path, that is not done. Therefore, each message is new, and the LLM should have no idea of history, and should reflect it. However, `strand` agents are supposed to auto-append to the messages attribute as per the implemetation doc, with a default window of 40 responses. That said, there exists a `core/db` subdirectory which holds a `PostgresDB` object. This object is  used in `src/agentic_platform/service/memory_gateway/client/memory/pg_memory_client.py ` and which is used under `MemoryClient` object and has it's own controller `CreateMemoryController`
+
+
+Not allowing agents to hold cloud credentials and gateway calling is a tradeoff. While it leads to modular models, which can be switched easily, and providing them least privileges. Moreover, it significantly reduces the risk of an LLM leaking credentials due to prompt injection, or in logs, or some external calls.  But this also means that if the gateway goes down, every agent that relies on the gateway is blocked -- which leads to extra overhead in maintenance and active monitoring.
+
+
+
+## U3 
+
+
+![alt text](image-2.png)
+
+- Few changes can still be made based on discussion : including having a shared memory context. The gateways add a feature where Tools that might be shared between the QA, Orchestrator, LLMs and Coding agent are now available in the shared context store, and are therefore agent agnostic. We can swap the coding agent and still use the same tools. It would be harder to manage differnet tools stored in the same namespace, along with the usual risk of more moving parts. 
+- Sharing tools and resources can lead to issues such as unauthorised tool call usage and leakage by prompt injections. We have managed it well here, but adding a classifier since I have assumed that the LLM used in the chat bot will be having lower privileges than the one used in the Background coding. Also, we risk having more outages due to single point of failures. 
+- More calls from the coding agents can use up the shared rate limit and the budget, we need seperate quotas for each llm.
+
