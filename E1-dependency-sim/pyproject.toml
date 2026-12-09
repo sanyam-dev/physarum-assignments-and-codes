@@ -1,0 +1,15 @@
+[project]
+name = "abca-dependency-sim"
+version = "0.1.0"
+description = "Bare-minimum simulation of ABCA task dependencies (E1)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "httpx",
+    "langchain-core",
+]
+
+[project.optional-dependencies]
+# Real model instead of the offline coder: SIM_LLM=anthropic:claude-haiku-5-5
+llm = ["langchain", "langchain-anthropic"]
